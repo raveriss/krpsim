@@ -10,7 +10,7 @@ from krpsim_verif.cli import main
 from krpsim_verif.verifier import (
     TraceEntry,
     TraceError,
-    _VerificationState,
+    _TraceStocksProcessesAndCyclesRunning,
     _verify_and_apply_process_start_instruction,
     parse_trace,
     verify_files,
@@ -157,17 +157,19 @@ def main_examples():
         results.append(dict(id=key, observed=actual, stdout=output.getvalue()))
 
     config = parse_file(cfg)
-    state = _VerificationState(config.stocks.copy(), [])
+    state = _TraceStocksProcessesAndCyclesRunning(config.stocks.copy(), [])
     replay = []
     for rank, entry in enumerate(parse_trace(HERE / "examples/E04/trace.txt"), start=1):
-        before = state.stocks.copy()
+        before = state.resource_stocks.copy()
         _verify_and_apply_process_start_instruction(config, entry, rank, state)
         replay.append(
             dict(
                 entry=f"{entry.cycle}:{entry.process}",
                 before=before,
-                after=state.stocks.copy(),
-                running=[(end, proc.name) for end, _, proc in state.running],
+                after=state.resource_stocks.copy(),
+                running=[
+                    (end, proc.name) for end, _, proc in state.processes_in_progress
+                ],
             )
         )
     # Direct Python entry checks that are distinct from file syntax validation.

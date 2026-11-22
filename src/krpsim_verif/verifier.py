@@ -59,25 +59,24 @@ class TraceEntry:
 # Le constructeur rassemble les données mutables d'un seul rejeu.
 @dataclass
 # Cet état privé évite de modifier la configuration fournie par l'appelant.
-class _VerificationState:
+class _TraceStocksProcessesAndCyclesRunning:
     # Le contrat précise notamment l'ordre des éléments de la file de priorité.
     """Suit les stocks, les opérations en cours et les cycles du rejeu.
 
-    Chaque opération programmée contient son cycle de fin, un numéro unique
-    de départage et sa définition Process. Les stocks sont modifiés sur place.
+    Pour chaque processus en cours, la file conserve le cycle de fin,
+    le numéro attribué au démarrage et la définition du processus.
     """
 
     # Les quantités disponibles évoluent à chaque démarrage et achèvement.
     resource_stocks: dict[str, int]
-    # La première opération est toujours celle dont l'achèvement est le plus
-    # tôt.
-    scheduled_processes: list[tuple[int, int, Process]]
+    # Le premier processus de la file est celui qui se termine le plus tôt.
+    processes_in_progress: list[tuple[int, int, Process]]
     # Cette borne interdit de revenir avant le dernier démarrage accepté.
     previous_start_cycle: int = 0
     # Le temps final tient compte des démarrages comme des achèvements.
     last_event_cycle: int = 0
-    # Le départage évite de comparer des objets Process à dates égales.
-    scheduled_process_count: int = 0
+    # Chaque démarrage de durée positive reçoit un numéro dans l'ordre de la trace.
+    last_process_start_number: int = 0
 
 
 # Cette entrée transforme le fichier en démarrages dans leur ordre d'origine.
@@ -145,7 +144,9 @@ def _parse_trace_line(
 
 
 # La trace vide suit une règle distincte de celle des démarrages individuels.
-def _return_initial_state_if_empty_trace_allowed(simulation_config: Config) -> Simulator:
+def _return_initial_state_if_empty_trace_allowed(
+    simulation_config: Config,
+) -> Simulator:
     # Le contrat décrit la condition exacte de rejet de ce cas particulier.
     """Renvoie l'état initial si la trace vide est admissible.
 
@@ -179,7 +180,7 @@ def _update_stock_from_finished_jobs(
     # La borne est inclusive pour autoriser un départ au cycle d'achèvement.
     current_cycle: int,
     # Cette file est ordonnée par cycle de fin puis numéro de départage.
-    ongoing_jobs: list[tuple[int, int, Process]],
+    processes_in_progress: list[tuple[int, int, Process]],
     # Les productions terminées sont créditées directement dans ces stocks.
     stock: dict[str, int],
     # Le cycle renvoyé permet de mettre à jour le temps du rejeu.
@@ -187,15 +188,15 @@ def _update_stock_from_finished_jobs(
     # Les effets sur les collections fournies font partie du contrat.
     """Crédite les achèvements jusqu'à current_cycle inclus, sur place.
 
-    Retire ces opérations de ongoing_jobs et augmente stock.
+    Retire ces opérations de processes_in_progress et augmente stock.
     Renvoie le dernier cycle achevé, ou zéro si aucune opération ne termine.
     """
     # Zéro représente l'absence d'achèvement durant cet appel.
     latest_finish_cycle = 0
     # Seules les opérations déjà terminées peuvent alimenter les stocks.
-    while ongoing_jobs and ongoing_jobs[0][0] <= current_cycle:
+    while processes_in_progress and processes_in_progress[0][0] <= current_cycle:
         # Le numéro de départage n'a plus d'utilité après extraction de la file.
-        finish_cycle, _, finished_job = heapq.heappop(ongoing_jobs)
+        finish_cycle, _, finished_job = heapq.heappop(processes_in_progress)
         # Cette date contribue au temps final même sans nouveau démarrage.
         latest_finish_cycle = max(latest_finish_cycle, finish_cycle)
         # Un processus peut produire plusieurs ressources à son achèvement.
@@ -260,7 +261,9 @@ def _update_used_and_produced_stocks(
     # La définition résolue fournit les consommations et productions.
     needs_production_and_duration_of_process: Process,
     # L'état du rejeu reçoit les débits et les opérations programmées.
-    available_stocks_ongoing_processes_and_cycles: _VerificationState,
+    available_stocks_ongoing_processes_and_cycles: (
+        _TraceStocksProcessesAndCyclesRunning
+    ),
     # Le rejeu se poursuit avec l'état modifié, sans résultat indépendant.
 ) -> None:
     # La précondition évite qu'un appel direct crée des stocks négatifs.
@@ -311,7 +314,7 @@ def _update_used_and_produced_stocks(
         # Cette sortie évite de programmer une seconde fois la production.
         return
     # Un numéro unique départage les fins simultanées sans comparer des Process.
-    available_stocks_ongoing_processes_and_cycles.scheduled_process_count += 1
+    available_stocks_ongoing_processes_and_cycles.last_process_start_number += 1
     # L'achèvement est relatif au cycle demandé dans la trace.
     end_cycle_from_start_and_duration = (
         process_name_and_start_cycle_from_trace.cycle
@@ -320,11 +323,11 @@ def _update_used_and_produced_stocks(
     # La file maintient les opérations en ordre de fin croissant.
     heapq.heappush(
         # Cette file sera consommée avant les prochains démarrages.
-        available_stocks_ongoing_processes_and_cycles.scheduled_processes,
+        available_stocks_ongoing_processes_and_cycles.processes_in_progress,
         # Le numéro préserve l'ordre d'insertion pour les dates identiques.
         (
             end_cycle_from_start_and_duration,
-            available_stocks_ongoing_processes_and_cycles.scheduled_process_count,
+            available_stocks_ongoing_processes_and_cycles.last_process_start_number,
             needs_production_and_duration_of_process,
         ),
         # La production reste en attente jusqu'à ce que son cycle soit atteint.
@@ -340,7 +343,7 @@ def _verify_and_apply_process_start_instruction(
     # Ce numéro désigne le rang de l'entrée, hors commentaires du fichier.
     which_instruction_rank_in_trace: int,
     # L'état reflète les entrées déjà acceptées dans leur ordre source.
-    current_stock_state: _VerificationState,
+    current_stock_state: _TraceStocksProcessesAndCyclesRunning,
     # Les erreurs interrompent le rejeu ; un succès met l'état à jour sur place.
 ) -> None:
     # La numérotation des diagnostics est distincte des lignes du fichier
@@ -369,7 +372,7 @@ def _verify_and_apply_process_start_instruction(
         # Le démarrage courant est également un événement temporel.
         process_start_instruction.cycle,
         # Les opérations terminées seront retirées de la file.
-        current_stock_state.scheduled_processes,
+        current_stock_state.processes_in_progress,
         # Les stocks reçoivent les productions désormais disponibles.
         current_stock_state.resource_stocks,
         # Le dernier achèvement contribue au temps final du rejeu.
@@ -428,14 +431,16 @@ def _prepare_final_stocks_and_last_cycle(
     # La configuration fournit les paramètres d'origine du simulateur résultat.
     validated_config: Config,
     # L'état contient les stocks et opérations de la trace acceptée.
-    available_stocks_ongoing_processes_and_cycles: _VerificationState,
+    available_stocks_ongoing_processes_and_cycles: (
+        _TraceStocksProcessesAndCyclesRunning
+    ),
     # Le résultat est un simulateur distinct de la configuration source.
 ) -> Simulator:
     # La borne de finalisation est explicitée plutôt que supposée infinie.
     """Crédite les fins jusqu'à 2**63 - 1 et renvoie l'état validé.
 
-    Modifie verification_state sur place. Les achèvements au-delà de cette
-    borne ne sont pas crédités ; cette limite conserve le comportement établi.
+    Met à jour les stocks et le dernier cycle du rejeu sur place.
+    Les achèvements au-delà de cette borne ne sont pas crédités.
     """
     # La borne historique fixe jusqu'où les productions finales sont créditées.
     cycle_of_last_finished_job = _update_stock_from_finished_jobs(
@@ -444,7 +449,7 @@ def _prepare_final_stocks_and_last_cycle(
         MAX_FINISH_CYCLE_FOR_FINAL_STOCKS,
         # Les opérations restantes représentent les productions encore
         # attendues.
-        available_stocks_ongoing_processes_and_cycles.scheduled_processes,
+        available_stocks_ongoing_processes_and_cycles.processes_in_progress,
         # Les crédits finaux complètent les stocks reconstruits.
         available_stocks_ongoing_processes_and_cycles.resource_stocks,
         # La date renvoyée est celle du dernier achèvement traité.
@@ -461,12 +466,18 @@ def _prepare_final_stocks_and_last_cycle(
     final_stocks_and_last_cycle = Simulator(validated_config)
     # Le rejeu remplace les stocks initiaux par les quantités réellement
     # obtenues.
-    final_stocks_and_last_cycle.stocks = available_stocks_ongoing_processes_and_cycles.resource_stocks
+    final_stocks_and_last_cycle.stocks = (
+        available_stocks_ongoing_processes_and_cycles.resource_stocks
+    )
     # Le temps public indique la dernière date observée lors de la vérification.
-    final_stocks_and_last_cycle.time = available_stocks_ongoing_processes_and_cycles.last_event_cycle
+    final_stocks_and_last_cycle.time = (
+        available_stocks_ongoing_processes_and_cycles.last_event_cycle
+    )
     # Le temps maximal doit correspondre au temps reconstruit, comme dans le
     # moteur.
-    final_stocks_and_last_cycle._max_time = available_stocks_ongoing_processes_and_cycles.last_event_cycle
+    final_stocks_and_last_cycle._max_time = (
+        available_stocks_ongoing_processes_and_cycles.last_event_cycle
+    )
     # L'appelant reçoit un état directement utilisable pour son compte rendu.
     return final_stocks_and_last_cycle
 
@@ -480,7 +491,7 @@ def verify_trace(
     # L’état final est exposé via l’interface du simulateur.
 ) -> Simulator:
     # Le contrat distingue la faisabilité d'une exigence d'optimalité.
-    """Rejoue trace_with_valid_format_and_unverified_starts selon validated_config et renvoie l'état final.
+    """Rejoue les démarrages de la trace et renvoie le simulateur dans son état final.
 
     Les stocks de configuration sont copiés. Les entrées sont traitées dans
     leur ordre fourni, sans tri. Le premier démarrage impossible lève
@@ -491,16 +502,25 @@ def verify_trace(
         # Le résultat représente alors l'état initial accepté par cette règle.
         return _return_initial_state_if_empty_trace_allowed(validated_config)
     # La copie protège les stocks source contre les débits et crédits du rejeu.
-    available_stocks_ongoing_processes_and_cycles = _VerificationState(validated_config.stocks.copy(), [])
+    available_stocks_ongoing_processes_and_cycles = (
+        _TraceStocksProcessesAndCyclesRunning(validated_config.stocks.copy(), [])
+    )
     # Le rang commence à un et conserve l'ordre source des départs simultanés.
-    for which_instruction_rank_in_trace, process_start_instruction in enumerate(trace_with_valid_format_and_unverified_starts, start=1):
+    for which_instruction_rank_in_trace, process_start_instruction in enumerate(
+        trace_with_valid_format_and_unverified_starts, start=1
+    ):
         # Chaque contrôle s'appuie sur l'état laissé par l'entrée précédente.
         _verify_and_apply_process_start_instruction(
-            validated_config, process_start_instruction, which_instruction_rank_in_trace, available_stocks_ongoing_processes_and_cycles
+            validated_config,
+            process_start_instruction,
+            which_instruction_rank_in_trace,
+            available_stocks_ongoing_processes_and_cycles,
         )
     # Les opérations encore en cours doivent produire avant la restitution
     # finale.
-    return _prepare_final_stocks_and_last_cycle(validated_config, available_stocks_ongoing_processes_and_cycles)
+    return _prepare_final_stocks_and_last_cycle(
+        validated_config, available_stocks_ongoing_processes_and_cycles
+    )
 
 
 # Cette entrée relie la lecture des fichiers à la vérification métier.
