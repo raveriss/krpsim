@@ -5,16 +5,18 @@ import pytest
 
 from krpsim import parser
 
+from . import BAD_RESOURCES, GOOD_RESOURCES
+
 
 def test_parse_valid_simple():
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     assert cfg.stocks["euro"] == 10
     assert "achat_materiel" in cfg.processes
     assert "realisation_produit" in cfg.processes
 
 
 def test_config_all_stock_names() -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     assert cfg.all_stock_names() == {
         "client_content",
         "euro",
@@ -26,7 +28,7 @@ def test_config_all_stock_names() -> None:
 @pytest.mark.parametrize("fname", ["bad_stock", "bad_proc"])
 def test_parse_invalid_files(fname):
     with pytest.raises(parser.ParseError):
-        parser.parse_file(Path("resources") / fname)
+        parser.parse_file(BAD_RESOURCES / fname)
 
 
 def test_parse_nonexistent_path(tmp_path):
@@ -66,7 +68,7 @@ def test_parse_resources_edge_cases():
 
 
 def test_parse_optimize():
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     assert cfg.optimize == ["time", "client_content"]
 
 
@@ -205,5 +207,5 @@ def test_parse_unknown_resource(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("resource_file", ["delay0", "pomme"])
 def test_parse_accepts_zero_delay_processes(resource_file: str) -> None:
-    config = parser.parse_file(Path("resources") / resource_file)
+    config = parser.parse_file(GOOD_RESOURCES / resource_file)
     assert any(process.delay == 0 for process in config.processes.values())

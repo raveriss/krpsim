@@ -25,7 +25,7 @@ from pathlib import Path
 from krpsim.parser import Config, Process, parse_file
 
 # Le résultat utilise le même objet d'état que le moteur de simulation.
-from krpsim.simulator import Simulator
+from krpsim.process_runner import ProcessRunner
 
 # Si un travail finit après ce cycle, sa production n'est pas ajoutée.
 # Le dernier cycle de fin pris en compte est le 9 223 372 036 854 775 807.
@@ -146,7 +146,7 @@ def _parse_trace_line(
 # La trace vide suit une règle distincte de celle des démarrages individuels.
 def _return_initial_state_if_empty_trace_allowed(
     simulation_config: Config,
-) -> Simulator:
+) -> ProcessRunner:
     # Le contrat décrit la condition exacte de rejet de ce cas particulier.
     """Renvoie l'état initial si la trace vide est admissible.
 
@@ -172,7 +172,7 @@ def _return_initial_state_if_empty_trace_allowed(
                 # L'erreur conserve le diagnostic attendu par les appelants.
                 raise TraceError("empty trace")
     # Sans démarrage, le résultat correspond aux stocks initiaux.
-    return Simulator(simulation_config)
+    return ProcessRunner(simulation_config)
 
 
 # Ce point central définit quand les productions deviennent disponibles.
@@ -426,7 +426,7 @@ def _verify_and_apply_process_start_instruction(
     )
 
 
-# Cette fonction adapte l'état du rejeu à l'interface publique Simulator.
+# Cette fonction adapte l'état du rejeu à l'interface publique ProcessRunner.
 def _prepare_final_stocks_and_last_cycle(
     # La configuration fournit les paramètres d'origine du simulateur résultat.
     validated_config: Config,
@@ -435,7 +435,7 @@ def _prepare_final_stocks_and_last_cycle(
         _TraceStocksProcessesAndCyclesRunning
     ),
     # Le résultat est un simulateur distinct de la configuration source.
-) -> Simulator:
+) -> ProcessRunner:
     # La borne de finalisation est explicitée plutôt que supposée infinie.
     """Crédite les fins jusqu'à 2**63 - 1 et renvoie l'état validé.
 
@@ -463,7 +463,7 @@ def _prepare_final_stocks_and_last_cycle(
         # La date retenue servira aux deux champs temporels du simulateur.
     )
     # L'objet standard conserve l'interface attendue par les appelants.
-    final_stocks_and_last_cycle = Simulator(validated_config)
+    final_stocks_and_last_cycle = ProcessRunner(validated_config)
     # Le rejeu remplace les stocks initiaux par les quantités réellement
     # obtenues.
     final_stocks_and_last_cycle.stocks = (
@@ -489,7 +489,7 @@ def verify_trace(
     # La séquence conserve l’ordre demandé, même pour les cycles identiques.
     trace_with_valid_format_and_unverified_starts: list[TraceEntry],
     # L’état final est exposé via l’interface du simulateur.
-) -> Simulator:
+) -> ProcessRunner:
     # Le contrat distingue la faisabilité d'une exigence d'optimalité.
     """Rejoue les démarrages de la trace et renvoie le simulateur dans son état final.
 
@@ -524,7 +524,7 @@ def verify_trace(
 
 
 # Cette entrée relie la lecture des fichiers à la vérification métier.
-def verify_files(configuration_file_path: Path, trace_file_path: Path) -> Simulator:
+def verify_files(configuration_file_path: Path, trace_file_path: Path) -> ProcessRunner:
     # Les erreurs restent propagées afin que la commande choisisse leur
     # affichage.
     """Lit les deux fichiers et renvoie le simulateur de la trace validée.

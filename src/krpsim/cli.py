@@ -1,4 +1,4 @@
-"""Interface en ligne de commande du simulateur krpsim.
+"""Interface en ligne de commande de krpsim.
 
 Ce module porte le contrat d'entree/sortie du binaire ``krpsim`` et
 stabilise les erreurs utilisateur, les traces machine et les codes retour.
@@ -26,7 +26,7 @@ from .display import print_header, save_trace
 from .parser import ParseError
 
 # Pour limiter le couplage aux composants internes necessaires.
-from .simulator import Simulator
+from .process_runner import ProcessRunner
 
 
 # Pour isoler build_parser et faciliter son evolution sous tests.
@@ -85,7 +85,7 @@ def _validate_args(
     args: argparse.Namespace,
     parser: argparse.ArgumentParser,
 ) -> None:
-    """Valide les arguments CLI avant toute simulation.
+    """Valide les arguments avant de lancer les processus.
 
     Parameters:
         args: Arguments resolves par ``argparse``.
@@ -101,7 +101,7 @@ def _validate_args(
 
     Contrat:
         Toute entree invalide doit etre rejetee avant d'ouvrir des fichiers
-        ou de lancer la simulation.
+        ou de lancer les processus.
     """
     # Pour manipuler un chemin canonique independant de l'OS.
     config_path = Path(args.config)
@@ -128,15 +128,14 @@ def _validate_args(
         parser.error("delay must be a positive integer")
 
 
-# Pour isoler _run_simulation et faciliter son evolution sous tests.
-def _run_simulation(args: argparse.Namespace) -> tuple[Simulator, bool]:
-    """Execute la simulation et persiste la trace machine.
+def _run_processes(args: argparse.Namespace) -> tuple[ProcessRunner, bool]:
+    """Exécute les processus et enregistre la trace des démarrages.
 
     Parameters:
         args: Arguments valides fournis par la CLI.
 
     Returns:
-        Un tuple ``(simulateur, ignore_delay)`` permettant a ``main`` de
+        Un tuple ``(runner, ignore_delay)`` permettant a ``main`` de
         calculer le code retour selon le mode d'optimisation.
 
     Raises:
@@ -152,66 +151,64 @@ def _run_simulation(args: argparse.Namespace) -> tuple[Simulator, bool]:
     # Pour respecter l'exception de delai du mode optimize(time).
     ignore_delay = bool(config.optimize and config.optimize[0] == "time")
     # Pour executer la logique metier via l'implementation de reference.
-    sim = Simulator(config)
+    runner = ProcessRunner(config)
     # Pour contextualiser l'execution avant la trace des cycles.
     print_header(config)
     # Pour imposer une borne finie meme en mode optimisation.
     run_delay = args.delay if not ignore_delay else 100000
     # Pour produire l'etat de reference a partir du moteur unique.
-    trace = sim.run(run_delay)
+    trace = runner.run(run_delay)
     # Pour conserver l'ordre temporel lors de la sortie de trace.
     for cycle, name in trace:
         # Pour fournir un retour utilisateur directement lisible en CLI.
         print(f"{cycle}:{name}")
     save_trace(trace, Path(args.trace))
     # Pour rendre a l'appelant le resultat promis par le contrat.
-    return sim, ignore_delay
+    return runner, ignore_delay
 
 
-def _run_checked_simulation(args: argparse.Namespace) -> tuple[Simulator, bool]:
-    """Run the simulation and convert parse errors to the CLI contract."""
+def _run_processes_or_exit(args: argparse.Namespace) -> tuple[ProcessRunner, bool]:
+    """Lance les processus ou quitte avec le code 1 si la configuration est invalide."""
     try:
-        return _run_simulation(args)
+        return _run_processes(args)
     except ParseError as exc:
         print(f"invalid config: {exc}")
         raise SystemExit(1) from exc
 
 
-def _print_planning_outcome(sim: Simulator) -> None:
+def _print_planning_outcome(runner: ProcessRunner) -> None:
     """Expose la limite de recherche sans prétendre prouver l'impossibilité."""
 
-    if sim.planning_status == "budget_exhausted":
+    if runner.planning_status == "budget_exhausted":
         print("Budget d’exploration atteint : plan complet non trouvé.")
-    if sim.partial_production:
-        print(
-            f"Production intermédiaire enregistrée au temps {sim.time}"
-        )
-    elif sim.no_improvement:
-        print(f"Aucun plan améliorant trouvé par l’heuristique au temps {sim.time}")
+    if runner.partial_production:
+        print(f"Production intermédiaire enregistrée au temps {runner.time}")
+    elif runner.no_improvement:
+        print(f"Aucun plan améliorant trouvé par l’heuristique au temps {runner.time}")
 
 
-def _exit_code_for_simulation(
-    sim: Simulator,
+def _report_run_outcome(
+    runner: ProcessRunner,
     requested_delay: int,
     ignore_delay: bool,
 ) -> int:
-    """Print the simulation outcome and return its process exit code."""
-    _print_planning_outcome(sim)
-    if sim.search_limited:
+    """Affiche le bilan de l’exécution et renvoie le code de sortie de krpsim."""
+    _print_planning_outcome(runner)
+    if runner.search_limited:
         print(
-            f"Recherche bornée au temps {sim.time} : budget de trace atteint. "
-            "Solution valide enregistrée, optimalité non garantie."
+            f"Recherche bornée au temps {runner.time} : budget de trace atteint. "
+            "Solution valide enregistrée."
         )
         return 0
-    if not ignore_delay and sim.time >= requested_delay:
-        limit = requested_delay if sim.time > requested_delay else sim.time
+    if not ignore_delay and runner.time >= requested_delay:
+        limit = requested_delay if runner.time > requested_delay else runner.time
         print(f"Max time reached at time {limit}")
         return 1
-    if sim.deadlock:
-        print(f"Deadlock detected at time {sim.time}")
+    if runner.deadlock:
+        print(f"Deadlock detected at time {runner.time}")
         return 1
-    if not (sim.no_improvement or sim.partial_production):
-        print(f"No more process doable at time {sim.time}")
+    if not (runner.no_improvement or runner.partial_production):
+        print(f"No more process doable at time {runner.time}")
     return 0
 
 
@@ -223,8 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         argv: Liste d'arguments optionnelle pour tests et appels internes.
 
     Returns:
-        ``0`` si la simulation termine sans limite atteinte ni deadlock,
-        ``1`` sinon.
+        ``0`` en cas de succès,
+        ``1`` en cas de blocage ou si le délai demandé est atteint et applicable.
 
     Raises:
         SystemExit:
@@ -242,13 +239,13 @@ def main(argv: list[str] | None = None) -> int:
     _validate_args(args, parser)
 
     # Pour convertir une erreur bas niveau en diagnostic exploitable.
-    sim, ignore_delay = _run_checked_simulation(args)
+    runner, ignore_delay = _run_processes_or_exit(args)
 
     # Pour garder un canal de diagnostic coherent dans tout le module.
-    exit_code = _exit_code_for_simulation(sim, args.delay, ignore_delay)
+    exit_code = _report_run_outcome(runner, args.delay, ignore_delay)
 
     # Pour stabiliser l'ordre d'affichage des ressources finales.
-    stock_names = sorted(sim.config.all_stock_names())
+    stock_names = sorted(runner.config.all_stock_names())
     # Pour aligner la sortie et faciliter la lecture des diffs.
     max_len = max((len(name) for name in stock_names), default=0)
     # Pour fournir un retour utilisateur directement lisible en CLI.
@@ -256,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
     # Pour afficher les stocks dans un ordre deterministic.
     for name in stock_names:
         # Pour fournir un retour utilisateur directement lisible en CLI.
-        print(f"  {name:<{max_len}}  => {sim.stocks.get(name, 0)}")
+        print(f"  {name:<{max_len}}  => {runner.stocks.get(name, 0)}")
 
     # Pour fournir au shell un code retour exploitable en automatisation.
     return exit_code

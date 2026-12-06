@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -8,6 +10,31 @@ from pytest import CaptureFixture, MonkeyPatch
 from krpsim import cli, parser
 from krpsim_verif import cli as verifier_cli
 from krpsim_verif.verifier import verify_files
+
+from . import BAD_RESOURCES, GOOD_RESOURCES
+
+
+def test_module_entry_points(tmp_path: Path) -> None:
+    config = tmp_path / "process.conf"
+    config.write_text("a:1\nproc:(a:1):(b:1):1\n")
+    trace = tmp_path / "process.trace"
+
+    simulation = subprocess.run(
+        [sys.executable, "-m", "krpsim.cli", str(config), "5", "--trace", str(trace)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "0:proc" in simulation.stdout
+    assert trace.read_text().splitlines() == ["0:proc"]
+
+    verification = subprocess.run(
+        [sys.executable, "-m", "krpsim_verif.cli", str(config), str(trace)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "trace is valid" in verification.stdout
 
 
 def test_cli_help(capsys: CaptureFixture[str]) -> None:
@@ -109,7 +136,7 @@ def test_cli_valid(tmp_path: Path, capsys: CaptureFixture[str]) -> None:
 
 
 def test_cli_lists_all_stocks(capsys: CaptureFixture[str]) -> None:
-    exit_code = cli.main([str(Path("resources/simple")), "100"])
+    exit_code = cli.main([str(GOOD_RESOURCES / "simple"), "100"])
     captured = capsys.readouterr()
     assert exit_code == 0
     lines = captured.out.splitlines()
@@ -123,14 +150,14 @@ def test_cli_lists_all_stocks(capsys: CaptureFixture[str]) -> None:
 
 
 def test_cli_header_stock_count(capsys: CaptureFixture[str]) -> None:
-    exit_code = cli.main([str(Path("resources/simple")), "100"])
+    exit_code = cli.main([str(GOOD_RESOURCES / "simple"), "100"])
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "Nice file! 3 processes, 4 stocks, 1 to optimize" in captured.out
 
 
 def test_cli_stock_alignment(capsys: CaptureFixture[str]) -> None:
-    exit_code = cli.main([str(Path("resources/simple")), "100"])
+    exit_code = cli.main([str(GOOD_RESOURCES / "simple"), "100"])
     captured = capsys.readouterr()
     assert exit_code == 0
     lines = captured.out.splitlines()
@@ -156,7 +183,9 @@ def test_cli_max_time(tmp_path: Path, capsys: CaptureFixture[str]) -> None:
 
 def test_cli_self_production_trace(tmp_path: Path, capsys: CaptureFixture[str]) -> None:
     trace_path = tmp_path / "self.trace"
-    assert cli.main(["resources/self", "3", "--trace", str(trace_path)]) == 1
+    assert (
+        cli.main([str(GOOD_RESOURCES / "self"), "3", "--trace", str(trace_path)]) == 1
+    )
     output = capsys.readouterr().out
     assert "X  => 8" in output
     assert trace_path.read_text().splitlines() == [
@@ -168,7 +197,7 @@ def test_cli_self_production_trace(tmp_path: Path, capsys: CaptureFixture[str]) 
         "2:genX",
         "2:genX",
     ]
-    assert verifier_cli.main(["resources/self", str(trace_path)]) == 0
+    assert verifier_cli.main([str(GOOD_RESOURCES / "self"), str(trace_path)]) == 0
 
 
 @pytest.mark.parametrize("existing_trace", [False, True])
@@ -180,10 +209,14 @@ def test_cli_self_50_saves_a_valid_bounded_solution(
     trace_path = tmp_path / "self.trace"
     if existing_trace:
         trace_path.write_text("previous trace\n")
-    assert cli.main(["resources/self", "50", "--trace", str(trace_path)]) == 0
+    assert (
+        cli.main([str(GOOD_RESOURCES / "self"), "50", "--trace", str(trace_path)]) == 0
+    )
     output = capsys.readouterr().out
-    assert "Recherche bornée au temps 17" in output
-    assert "optimalité non garantie" in output
+    assert (
+        "Recherche bornée au temps 17 : budget de trace atteint. "
+        "Solution valide enregistrée."
+    ) in output.splitlines()
     assert "Final Stocks:" in output
     assert "X  => 100001" in output
     assert "simulation limit:" not in output
@@ -193,7 +226,7 @@ def test_cli_self_50_saves_a_valid_bounded_solution(
     assert len(lines) == 100_000
     assert lines[:3] == ["0:genX", "1:genX", "1:genX"]
     assert lines[-1] == "16:genX"
-    replay = verify_files(Path("resources/self"), trace_path)
+    replay = verify_files(GOOD_RESOURCES / "self", trace_path)
     assert replay.stocks == {"X": 100_001}
     assert replay.time == 17
 
@@ -267,8 +300,8 @@ def test_cli_unreadable_file(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     "file",
     [
-        Path("resources/bad_stock"),
-        Path("resources/bad_proc"),
+        BAD_RESOURCES / "bad_stock",
+        BAD_RESOURCES / "bad_proc",
     ],
 )
 def test_cli_invalid_config(file: Path, capsys: CaptureFixture[str]) -> None:
@@ -293,7 +326,7 @@ def test_cli_invalid_config(file: Path, capsys: CaptureFixture[str]) -> None:
 def test_cli_run_resources(
     resource: str, delay: int, capsys: CaptureFixture[str]
 ) -> None:
-    res = Path("resources") / resource
+    res = GOOD_RESOURCES / resource
     exit_code = cli.main([str(res), str(delay)])
     captured = capsys.readouterr()
     assert exit_code in (0, 1)
@@ -307,7 +340,7 @@ def test_cli_accepts_zero_delay_process_resource(
     trace_path = tmp_path / "trace.txt"
     exit_code = cli.main(
         [
-            str(Path("resources/delay0")),
+            str(GOOD_RESOURCES / "delay0"),
             "10",
             "--trace",
             str(trace_path),
@@ -317,7 +350,7 @@ def test_cli_accepts_zero_delay_process_resource(
     captured = capsys.readouterr()
     assert "0:instant" in captured.out
     assert "stockB  => 1" in captured.out
-    assert verifier_cli.main([str(Path("resources/delay0")), str(trace_path)]) == 0
+    assert verifier_cli.main([str(GOOD_RESOURCES / "delay0"), str(trace_path)]) == 0
 
 
 def test_cli_partial_execution_small_delay(
@@ -325,7 +358,7 @@ def test_cli_partial_execution_small_delay(
 ) -> None:
     # Delay must allow the delivery process at cycle 40 so client_content equals 1
     delay = 60
-    exit_code = cli.main([str(Path("resources/simple")), str(delay)])
+    exit_code = cli.main([str(GOOD_RESOURCES / "simple"), str(delay)])
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "Max time reached" not in captured.out
@@ -337,7 +370,7 @@ def test_cli_partial_execution_small_delay(
 def test_cli_ignore_delay_when_optimize_time_first(
     capsys: CaptureFixture[str],
 ) -> None:
-    exit_code = cli.main([str(Path("resources/simple")), "10"])
+    exit_code = cli.main([str(GOOD_RESOURCES / "simple"), "10"])
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "Max time reached" not in captured.out
@@ -349,5 +382,7 @@ def test_cli_ignore_delay_when_optimize_time_first(
 @pytest.mark.parametrize("command", [cli, verifier_cli])
 def test_cli_rejects_removed_logging_options(command: ModuleType, option: str) -> None:
     with pytest.raises(SystemExit) as exc:
-        command.build_parser().parse_args(["resources/simple", "10", option])
+        command.build_parser().parse_args(
+            [str(GOOD_RESOURCES / "simple"), "10", option]
+        )
     assert exc.value.code == 2

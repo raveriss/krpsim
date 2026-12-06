@@ -4,13 +4,15 @@ import pytest
 
 from krpsim import parser
 from krpsim.optimizer import ProductionPlanner, order_processes
-from krpsim.simulator import Simulator
+from krpsim.process_runner import ProcessRunner
 from krpsim_verif.verifier import TraceEntry, verify_trace
+
+from . import GOOD_RESOURCES
 
 
 def test_run_simple(tmp_path):
-    cfg = parser.parse_file(Path("resources/simple"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
+    sim = ProcessRunner(cfg)
     trace = sim.run(100)
     assert trace == [
         (0, "achat_materiel"),
@@ -22,7 +24,7 @@ def test_run_simple(tmp_path):
 
 
 def test_simple_full_run() -> None:
-    sim = Simulator(parser.parse_file(Path("resources/simple")))
+    sim = ProcessRunner(parser.parse_file(GOOD_RESOURCES / "simple"))
     trace = sim.run(100)
     assert trace == [
         (0, "achat_materiel"),
@@ -43,7 +45,7 @@ def test_parallel_processes():
             "p2": parser.Process("p2", {"a": 1}, {"c": 1}, 2),
         },
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(5)
     assert trace == [(0, "p1"), (0, "p2")]
     assert sim.stocks["b"] == 1
@@ -53,7 +55,7 @@ def test_parallel_processes():
 
 def test_no_process_possible():
     cfg = parser.Config(stocks={"a": 1}, processes={})
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(3)
     assert trace == []
     assert sim.stocks["a"] == 1
@@ -66,7 +68,7 @@ def test_deadlock_flag(optimize: list[str] | None) -> None:
         processes={"p": parser.Process("p", {"a": 1}, {"a": 1}, 1)},
         optimize=optimize,
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(5)
     assert trace == []
     assert sim.deadlock is True
@@ -80,7 +82,7 @@ def test_unprofitable_objective_stops_normally(produced: int) -> None:
         processes={"loop": parser.Process("loop", {"item": 2}, {"item": produced}, 1)},
         optimize=["item"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
 
     assert sim.run(25) == []
     assert sim.time == 0
@@ -95,7 +97,7 @@ def test_unprofitable_objective_exceeding_horizon_is_not_normal_stop() -> None:
         processes={"loop": parser.Process("loop", {"item": 1}, {"item": 1}, 26)},
         optimize=["item"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
 
     assert sim.run(25) == []
     assert sim.deadlock is True
@@ -107,7 +109,7 @@ def test_zero_delay_process_applies_results_immediately() -> None:
         stocks={"a": 1},
         processes={"p": parser.Process("p", {"a": 1}, {"b": 1}, 0)},
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(0)
     assert trace == [(0, "p")]
     assert sim.stocks["a"] == 0
@@ -121,7 +123,7 @@ def test_same_process_can_start_multiple_times_in_one_cycle() -> None:
         processes={"make": parser.Process("make", {"raw": 1}, {"goal": 1}, 0)},
         optimize=["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
 
     assert sim.run(10) == [(0, "make"), (0, "make"), (0, "make")]
     assert sim.stocks == {"raw": 0, "goal": 3}
@@ -146,7 +148,7 @@ def test_generic_investment_chain_prefers_profitable_final_product() -> None:
         },
         optimize=["score"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(20)
 
     assert all(name != "dominated_sale" for _, name in trace)
@@ -163,7 +165,7 @@ def test_reverse_loop_is_not_scheduled_when_it_destroys_progress() -> None:
         },
         optimize=["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(10)
 
     assert all(name != "join" for _, name in trace)
@@ -179,7 +181,7 @@ def test_optimize_time_priority():
         },
         optimize=["time"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(10)
     assert trace[0] == (0, "p2")
 
@@ -193,7 +195,7 @@ def test_optimize_stock_priority():
         },
         optimize=["b"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(10)
     assert trace[0] == (0, "p1")
 
@@ -217,7 +219,7 @@ def test_optimize_stock_prefers_lower_needs_when_target_output_ties() -> None:
         },
         optimize=["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(10)
 
     assert trace == [(0, "zz_efficient_goal"), (0, "zz_efficient_goal")]
@@ -226,8 +228,8 @@ def test_optimize_stock_prefers_lower_needs_when_target_output_ties() -> None:
 
 
 def test_ikea_prioritizes_components_for_target() -> None:
-    cfg = parser.parse_file(Path("resources/ikea"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "ikea")
+    sim = ProcessRunner(cfg)
     trace = sim.run(100)
 
     assert trace == [
@@ -247,8 +249,8 @@ def test_ikea_prioritizes_components_for_target() -> None:
 
 
 def test_ikea_limited_delay_does_not_overproduce_target_components() -> None:
-    cfg = parser.parse_file(Path("resources/ikea"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "ikea")
+    sim = ProcessRunner(cfg)
     trace = sim.run(15)
 
     assert trace == [
@@ -270,15 +272,15 @@ def test_ikea_limited_delay_does_not_overproduce_target_components() -> None:
     ["ikea", "steak", "pomme", "recre", "time"],
 )
 def test_run_resources(resource: str) -> None:
-    cfg = parser.parse_file(Path("resources") / resource)
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / resource)
+    sim = ProcessRunner(cfg)
     sim.run(50)
     assert sim.time <= 51
 
 
 def test_finite_resource() -> None:
-    cfg = parser.parse_file(Path("resources/finite"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "finite")
+    sim = ProcessRunner(cfg)
     trace = sim.run(10)
     assert trace == [(0, "finish")]
     assert sim.stocks["done"] == 1
@@ -289,7 +291,7 @@ def test_loop_without_objective(tmp_path: Path) -> None:
     config = tmp_path / "loop"
     config.write_text("item:1\nloop:(item:1):(item:1):1\n")
     cfg = parser.parse_file(config)
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(5)
     # the loop process runs every cycle until max time
     assert trace == [(i, "loop") for i in range(5)]
@@ -299,8 +301,8 @@ def test_loop_without_objective(tmp_path: Path) -> None:
 
 
 def test_recre_optimal() -> None:
-    cfg = parser.parse_file(Path("resources/recre"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "recre")
+    sim = ProcessRunner(cfg)
     trace = sim.run(110)
     assert trace == [
         (0, "parier_avec_un_copain"),
@@ -316,7 +318,7 @@ def test_recre_optimal() -> None:
 
 
 def test_zero_delay_process_from_file() -> None:
-    sim = Simulator(parser.parse_file(Path("resources/delay0")))
+    sim = ProcessRunner(parser.parse_file(GOOD_RESOURCES / "delay0"))
     assert sim.run(10) == [(0, "instant")]
     assert sim.time == 0
     assert sim.stocks["stockA"] == 0
@@ -328,7 +330,7 @@ def test_zero_delay_self_loop_without_objective_is_bounded() -> None:
         stocks={"token": 1},
         processes={"idle": parser.Process("idle", {"token": 1}, {"token": 1}, 0)},
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
 
     assert sim.run(10) == [(0, "idle")]
 
@@ -401,9 +403,9 @@ def test_renewable_input_is_not_expanded_into_an_unbounded_batch() -> None:
 def test_self_production_doubles_each_completed_generation(
     delay: int, horizon: int
 ) -> None:
-    cfg = parser.parse_file(Path("resources/self"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "self")
     cfg.processes["genX"] = parser.Process("genX", {"X": 1}, {"X": 2}, delay)
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     generations = horizon // delay
     expected = [
         (generation * delay, "genX")
@@ -436,7 +438,7 @@ def test_parallel_self_production_respects_all_inputs_and_remainders(
     assert plan is not None
     assert plan.counts == {"grow": instances}
     assert plan.expected_gain == (2 * instances, instances)
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     assert sim.run(2) == [(0, "grow")] * instances
     assert sim.stocks == {
         "X": 5 + 2 * instances,
@@ -458,7 +460,7 @@ def test_self_production_with_dependencies_keeps_its_plan() -> None:
     plan = ProductionPlanner(cfg).build_batch(cfg.stocks)
     assert plan is not None
     assert plan.counts == {"prepare": 1, "grow": 1}
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(4)
     assert sim.stocks["X"] == 5
     replay = verify_trace(cfg, [TraceEntry(*entry) for entry in trace])
@@ -482,9 +484,9 @@ def test_instant_self_production_keeps_a_single_instance_batch() -> None:
 def test_self_production_budget_returns_a_valid_bounded_solution(
     monkeypatch: pytest.MonkeyPatch, budget: int, horizon: int
 ) -> None:
-    monkeypatch.setattr(Simulator, "_SELF_PRODUCTION_TRACE_BUDGET", budget)
-    cfg = parser.parse_file(Path("resources/self"))
-    sim = Simulator(cfg)
+    monkeypatch.setattr(ProcessRunner, "_SELF_PRODUCTION_TRACE_BUDGET", budget)
+    cfg = parser.parse_file(GOOD_RESOURCES / "self")
+    sim = ProcessRunner(cfg)
     trace = sim.run(horizon)
     launches = min(budget, 2**horizon - 1)
     assert len(trace) == launches
@@ -501,7 +503,7 @@ def test_self_production_budget_returns_a_valid_bounded_solution(
 
 @pytest.mark.parametrize("budget", [0, 2, 5, 10])
 def test_parallel_plan_gain_matches_budgeted_instances(budget: int) -> None:
-    cfg = parser.parse_file(Path("resources/self"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "self")
     cfg.stocks["X"] = 5
     plan = ProductionPlanner(cfg).build_batch(cfg.stocks, max_parallel_starts=budget)
     assert plan is not None
@@ -514,7 +516,7 @@ def test_parallel_plan_gain_matches_budgeted_instances(budget: int) -> None:
 def test_bounded_self_production_still_converts_final_stock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(Simulator, "_SELF_PRODUCTION_TRACE_BUDGET", 10)
+    monkeypatch.setattr(ProcessRunner, "_SELF_PRODUCTION_TRACE_BUDGET", 10)
     cfg = parser.Config(
         stocks={"X": 1},
         processes={
@@ -523,7 +525,7 @@ def test_bounded_self_production_still_converts_final_stock(
         },
         optimize=["score"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(50)
     assert sim.search_limited
     assert sim.stocks == {"X": 0, "score": 11}
@@ -539,7 +541,7 @@ def test_parallel_batch_limit_ignores_production_beyond_horizon() -> None:
         processes={"grow": parser.Process("grow", {"X": 1}, {"X": 2}, 2)},
         optimize=["X"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     assert sim.run(1) == []
     assert sim.stocks == cfg.stocks
     assert not sim.search_limited
@@ -574,8 +576,8 @@ def test_time_lookahead_budget_preserves_executable_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(ProductionPlanner, "_LOOKAHEAD_BUDGET", 1)
-    cfg = parser.parse_file(Path("resources/steak"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "steak")
+    sim = ProcessRunner(cfg)
     sim.run(100)
 
     assert sim.stocks["steak_cuit"] == 3
@@ -583,8 +585,8 @@ def test_time_lookahead_budget_preserves_executable_plans(
 
 
 def test_time_lookahead_on_renewable_production_is_bounded() -> None:
-    cfg = parser.parse_file(Path("resources/best"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "best")
+    sim = ProcessRunner(cfg)
 
     assert sim.run(12) == [(cycle, "rapide") for cycle in range(12)]
     assert sim.stocks["gateau"] == 12
@@ -592,7 +594,7 @@ def test_time_lookahead_on_renewable_production_is_bounded() -> None:
 
 
 def test_time_planner_without_explicit_horizon_anticipates_remaining_stock() -> None:
-    cfg = parser.parse_file(Path("resources/steak"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "steak")
     plan = ProductionPlanner(cfg).build_batch(cfg.stocks)
 
     assert plan is not None

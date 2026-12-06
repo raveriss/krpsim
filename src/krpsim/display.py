@@ -54,7 +54,7 @@ def print_header(config: Config) -> None:
     """Affiche le resume initial d'une configuration.
 
     Parameters:
-        config: Configuration parsee transmise au simulateur.
+        config: Configuration utilisée par ProcessRunner.
 
     Returns:
         ``None``.
@@ -97,7 +97,7 @@ def format_trace(trace: Iterable[tuple[int, str]]) -> list[str]:
     """Convertit une trace interne vers le format ``cycle:process``.
 
     Parameters:
-        trace: Evenements bruts issus du simulateur.
+        trace: Démarrages des processus dans leur ordre d’exécution.
 
     Returns:
         Une liste de lignes prêtes a afficher ou ecrire.
@@ -122,7 +122,7 @@ def save_trace(trace: Iterable[tuple[int, str]], path: Path) -> None:
     """Ecrit la trace machine sur disque avec persistance forte.
 
     Parameters:
-        trace: Trace en memoire issue de la simulation.
+        trace: Suite des couples (cycle, nom du processus) à enregistrer.
         path: Fichier cible a ecrire.
 
     Returns:

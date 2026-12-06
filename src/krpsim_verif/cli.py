@@ -18,8 +18,8 @@ from pathlib import Path
 # ParseError permet d'identifier les erreurs de configuration dans le bilan.
 from krpsim.parser import ParseError
 
-# Simulator décrit l'objet contenant les stocks et le cycle après validation.
-from krpsim.simulator import Simulator
+# ProcessRunner décrit l'objet contenant les stocks et le cycle après validation.
+from krpsim.process_runner import ProcessRunner
 
 # La validation et ses erreurs métier restent définies dans le vérificateur.
 from .verifier import TraceError, verify_files
@@ -54,7 +54,7 @@ def _verify_requested_files(
     # Ces attributs config et trace proviennent de l'analyse des arguments.
     verification_arguments: argparse.Namespace,
     # Le couple associe l'état validé au code de sortie attendu par main.
-) -> tuple[Simulator | None, int]:
+) -> tuple[ProcessRunner | None, int]:
     """Valide les fichiers demandés et présente le résultat de vérification.
 
     Paramètres :
@@ -97,7 +97,7 @@ def _verify_requested_files(
 
 
 # Le format du bilan final est regroupé ici pour faciliter son évolution.
-def _print_final_stocks(verified_simulator: Simulator) -> None:
+def _print_final_stocks(verified_simulator: ProcessRunner) -> None:
     """Présente les quantités finales et le dernier cycle d'une trace valide.
 
     Paramètres :

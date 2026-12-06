@@ -1,7 +1,7 @@
 """Analyseur de configuration KRPSIM.
 
-Ce module convertit le fichier texte en objets structures et applique les
-contraintes de validite necessaires a une simulation fiable.
+Ce module lit les stocks, les processus et les objectifs du fichier texte
+et vérifie la cohérence de la configuration.
 """
 
 # Pour retarder l'evaluation des types et limiter les cycles.
@@ -27,7 +27,7 @@ UTF8_BOM = b"\xef\xbb\xbf"
 @dataclass
 # Pour encapsuler Process autour d'un contrat clairement borne.
 class Process:
-    """Represente un processus executable par le simulateur.
+    """Décrit les besoins, les produits et la durée d’un processus.
 
     Attributes:
         name: Identifiant unique du processus.
@@ -53,7 +53,7 @@ class Process:
 @dataclass
 # Pour encapsuler Config autour d'un contrat clairement borne.
 class Config:
-    """Represente une configuration complete prete a simuler.
+    """Regroupe les stocks initiaux, les processus et les objectifs.
 
     Attributes:
         stocks: Stocks initiaux declares dans le fichier.
@@ -160,8 +160,7 @@ def _parse_resources(block: str) -> dict[str, int]:
             Si une quantite est invalide ou si un nom est duplique.
 
     Contrat:
-        Les quantites de ressources de processus doivent rester strictement
-        positives pour eviter des effets de bord non definis en simulation.
+        Les quantités consommées ou produites doivent être strictement positives.
     """
     # Pour typer explicitement le champ et fiabiliser le contrat de donnees.
     resources: dict[str, int] = {}
@@ -336,7 +335,7 @@ def _handle_process(line: str, processes: dict[str, Process]) -> None:
             Si le nom de processus est deja present.
 
     Contrat:
-        Les noms de processus servent de cle primaire dans la simulation.
+        Chaque nom identifie un seul processus dans la configuration.
     """
     # Pour isoler une etape de validation et garder un diagnostic clair.
     process = _parse_process(line)
@@ -578,7 +577,7 @@ def parse_file(path: Path) -> Config:
         path: Chemin du fichier de configuration a parser.
 
     Returns:
-        Une instance ``Config`` prete a etre simulee.
+        Une instance ``Config`` validée.
 
     Raises:
         ParseError:
@@ -611,9 +610,8 @@ def parse_file(path: Path) -> Config:
         raise ParseError("configuration must define at least one stock and process")
     # Pour appliquer la logique specifique au mode optimisation.
     if optimize:
-        # Pour verifier les cibles avant lancement de la simulation.
+        # Vérifie que les objectifs sont déclarés dans la configuration.
         _validate_optimize(optimize, stocks, processes)
     # Pour rejeter toute ressource requise mais jamais definie.
     _validate_process_resources(stocks, processes)
-    # Pour livrer une configuration validee prete a simuler.
     return Config(stocks=stocks, processes=processes, optimize=optimize)

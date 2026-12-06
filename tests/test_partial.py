@@ -4,8 +4,10 @@ import pytest
 
 from krpsim import cli, parser
 from krpsim.optimizer import ProductionPlanner
-from krpsim.simulator import Simulator
+from krpsim.process_runner import ProcessRunner
 from krpsim_verif.verifier import TraceEntry, verify_files, verify_trace
+
+from . import GOOD_RESOURCES
 
 
 @pytest.mark.parametrize("renamed", [False, True])
@@ -17,7 +19,7 @@ def test_time_fallback_is_feasible_and_searches_only_once(
     minutes: int,
     seconds: int,
 ) -> None:
-    original = parser.parse_file(Path("resources/time"))
+    original = parser.parse_file(GOOD_RESOURCES / "time")
     names = {
         name: f"r{index}" if renamed else name
         for index, name in enumerate(sorted(original.all_stock_names()))
@@ -35,7 +37,7 @@ def test_time_fallback_is_feasible_and_searches_only_once(
         },
         optimize=(["time"] if horizon == 500 else []) + [names["year"]],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     search = sim._planner.search_batch
     calls = []
 
@@ -61,7 +63,7 @@ def test_time_fallback_is_feasible_and_searches_only_once(
 
 
 @pytest.mark.parametrize(
-    "objective,expected_time,exit_code", [("year", 50, 1), ("time;year", 500, 0)]
+    "objective,expected_time,exit_code", [("year", 50, 1), ("time;year", 100_000, 0)]
 )
 def test_time_cli_saves_and_explains_partial_production(
     tmp_path: Path,
@@ -70,7 +72,7 @@ def test_time_cli_saves_and_explains_partial_production(
     expected_time: int,
     exit_code: int,
 ) -> None:
-    source = Path("resources/time").read_text()
+    source = (GOOD_RESOURCES / "time").read_text()
     config = tmp_path / "time.conf"
     config.write_text(
         "\n".join(
@@ -83,7 +85,6 @@ def test_time_cli_saves_and_explains_partial_production(
     output = capsys.readouterr().out
     assert "Budget d’exploration atteint : plan complet non trouvé." in output
     assert "Production intermédiaire enregistrée" in output
-    assert "optimalité non garantie" in output
     assert "Aucune amélioration possible" not in output
     assert "Deadlock" not in output
     replay = verify_files(config, trace)
@@ -131,7 +132,7 @@ def test_partial_instant_production_ignores_unrelated_processes() -> None:
         },
         ["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     assert sim.run(10) == [(0, "prep")]
     assert sim.stocks == {"raw": 0, "part": 1}
     assert sim.time == 0
@@ -149,7 +150,7 @@ def test_partial_instant_cycle_stops_when_stocks_repeat() -> None:
         },
         ["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     assert sim.run(10) == [(0, "forward"), (0, "back")]
     assert sim.stocks == {"a": 1, "b": 0}
     assert not sim.search_limited
@@ -159,7 +160,7 @@ def test_partial_instant_cycle_stops_when_stocks_repeat() -> None:
 def test_partial_production_obeys_trace_budget_and_finishes_running_work(
     monkeypatch: pytest.MonkeyPatch, delay: int
 ) -> None:
-    monkeypatch.setattr(Simulator, "_SELF_PRODUCTION_TRACE_BUDGET", 3)
+    monkeypatch.setattr(ProcessRunner, "_SELF_PRODUCTION_TRACE_BUDGET", 3)
     cfg = parser.Config(
         {"machine": 1},
         {
@@ -172,7 +173,7 @@ def test_partial_production_obeys_trace_budget_and_finishes_running_work(
         },
         ["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     trace = sim.run(50)
     assert len(trace) == 3
     assert sim.search_limited
@@ -192,7 +193,7 @@ def test_partial_production_preserves_stock_reserved_for_terminal_conversion() -
         },
         ["goal"],
     )
-    sim = Simulator(cfg)
+    sim = ProcessRunner(cfg)
     assert sim.run(10) == [(0, "finish")]
     assert sim.stocks == {"coin": 0, "goal": 1}
     assert not sim.partial_production

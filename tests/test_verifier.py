@@ -3,13 +3,15 @@ from pathlib import Path
 import pytest
 
 from krpsim import parser
-from krpsim.simulator import Simulator
+from krpsim.process_runner import ProcessRunner
 from krpsim_verif.verifier import TraceEntry, TraceError, parse_trace, verify_trace
+
+from . import GOOD_RESOURCES
 
 
 def test_verify_trace_valid(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
+    sim = ProcessRunner(cfg)
     events = sim.run(100)
     trace_file = tmp_path / "trace.txt"
     trace_file.write_text("\n".join(f"{c}:{n}" for c, n in events))
@@ -18,7 +20,7 @@ def test_verify_trace_valid(tmp_path: Path) -> None:
 
 
 def test_verify_trace_error(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     bad_trace = tmp_path / "bad.txt"
     bad_trace.write_text("0:oops\n")
     trace = parse_trace(bad_trace)
@@ -27,7 +29,7 @@ def test_verify_trace_error(tmp_path: Path) -> None:
 
 
 def test_verify_trace_mismatch(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     wrong = [
         TraceEntry(0, "achat_materiel"),
         TraceEntry(0, "achat_materiel"),
@@ -37,7 +39,7 @@ def test_verify_trace_mismatch(tmp_path: Path) -> None:
 
 
 def test_verify_trace_accepts_alternative_start_cycle() -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
     sim = verify_trace(cfg, [TraceEntry(1, "achat_materiel")])
 
     assert sim.stocks["materiel"] == 1
@@ -54,7 +56,7 @@ def test_verify_trace_accepts_repeated_process_in_same_cycle() -> None:
     assert sim.stocks == {"raw": 0, "done": 2}
 
 
-def test_verify_trace_empty(cfg_path: Path = Path("resources/simple")) -> None:
+def test_verify_trace_empty(cfg_path: Path = GOOD_RESOURCES / "simple") -> None:
     cfg = parser.parse_file(cfg_path)
     verify_trace(cfg, [])
 
@@ -122,8 +124,8 @@ def test_parse_trace_errors(tmp_path: Path, content: str) -> None:
 
 
 def test_verify_trace_short_and_extra(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/simple"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "simple")
+    sim = ProcessRunner(cfg)
     events = sim.run(100)
 
     short_file = tmp_path / "short.txt"
@@ -139,8 +141,8 @@ def test_verify_trace_short_and_extra(tmp_path: Path) -> None:
 
 
 def test_verify_finite_resource(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/finite"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "finite")
+    sim = ProcessRunner(cfg)
     events = sim.run(10)
     trace_file = tmp_path / "trace.txt"
     trace_file.write_text("\n".join(f"{c}:{n}" for c, n in events))
@@ -148,8 +150,8 @@ def test_verify_finite_resource(tmp_path: Path) -> None:
 
 
 def test_verify_loop_resource(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/loop"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "loop")
+    sim = ProcessRunner(cfg)
     events = sim.run(5)
     trace_file = tmp_path / "trace.txt"
     trace_file.write_text("\n".join(f"{c}:{n}" for c, n in events))
@@ -157,8 +159,8 @@ def test_verify_loop_resource(tmp_path: Path) -> None:
 
 
 def test_verify_recre_same_cycle_mixed_delays(tmp_path: Path) -> None:
-    cfg = parser.parse_file(Path("resources/recre"))
-    sim = Simulator(cfg)
+    cfg = parser.parse_file(GOOD_RESOURCES / "recre")
+    sim = ProcessRunner(cfg)
     events = sim.run(120)
     trace_file = tmp_path / "trace.txt"
     trace_file.write_text("\n".join(f"{c}:{n}" for c, n in events))

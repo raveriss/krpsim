@@ -1,18 +1,19 @@
 """Executable checks for the technical criteria in the evaluation grid."""
 
 from contextlib import redirect_stdout
-from pathlib import Path
 
 import pytest
 
 from krpsim import cli, parser
-from krpsim.simulator import Simulator
+from krpsim.process_runner import ProcessRunner
 from krpsim_verif import cli as verifier_cli
 from krpsim_verif.verifier import TraceEntry, verify_files, verify_trace
 
+from . import GOOD_RESOURCES
 
-def run_verified(config: parser.Config, limit: int) -> Simulator:
-    sim = Simulator(config)
+
+def run_verified(config: parser.Config, limit: int) -> ProcessRunner:
+    sim = ProcessRunner(config)
     trace = sim.run(limit)
     replay = verify_trace(config, [TraceEntry(*entry) for entry in trace])
     assert replay.stocks == sim.stocks
@@ -31,7 +32,7 @@ def run_verified(config: parser.Config, limit: int) -> Simulator:
     ],
 )
 def test_finite_evaluation_examples(resource, target, quantity, duration):
-    config = parser.parse_file(Path("resources") / resource)
+    config = parser.parse_file(GOOD_RESOURCES / resource)
     for limit in (duration, 500):
         sim = run_verified(config, limit)
         assert sim.stocks.get(target, 0) == quantity
@@ -40,14 +41,17 @@ def test_finite_evaluation_examples(resource, target, quantity, duration):
 
 def test_steak_cli_completes_all_three(tmp_path, capsys):
     trace_path = tmp_path / "steak.trace"
-    assert cli.main(["resources/steak", "100", "--trace", str(trace_path)]) == 0
+    assert (
+        cli.main([str(GOOD_RESOURCES / "steak"), "100", "--trace", str(trace_path)])
+        == 0
+    )
     assert trace_path.read_text().splitlines() == [
         "0:cuisson_1",
         "10:cuisson_3",
         "20:cuisson_2",
     ]
     assert "No more process doable at time 30" in capsys.readouterr().out
-    replay = verify_files(Path("resources/steak"), trace_path)
+    replay = verify_files(GOOD_RESOURCES / "steak", trace_path)
     assert replay.time == 30
     assert replay.stocks == {
         "steak_cru": 0,
@@ -67,10 +71,13 @@ def test_pomme_cli_reaches_bonus_with_a_valid_saved_trace(
     trace_path = tmp_path / "pomme.trace"
     with (tmp_path / "pomme.out").open("w") as output, redirect_stdout(output):
         assert (
-            cli.main(["resources/pomme", str(limit), "--trace", str(trace_path)]) == 0
+            cli.main(
+                [str(GOOD_RESOURCES / "pomme"), str(limit), "--trace", str(trace_path)]
+            )
+            == 0
         )
 
-    replay = verify_files(Path("resources/pomme"), trace_path)
+    replay = verify_files(GOOD_RESOURCES / "pomme", trace_path)
     assert 0 < replay.time <= limit
     assert replay.stocks["benefice"] > minimum_benefit
     assert replay.stocks["euro"] == 0
@@ -84,9 +91,12 @@ def test_pomme_short_horizon_only_converts_initial_capital(tmp_path):
     """Ten cycles cannot accommodate an ingredient purchase lasting 200 cycles."""
     trace_path = tmp_path / "pomme.trace"
     with (tmp_path / "pomme.out").open("w") as output, redirect_stdout(output):
-        assert cli.main(["resources/pomme", "10", "--trace", str(trace_path)]) == 0
+        assert (
+            cli.main([str(GOOD_RESOURCES / "pomme"), "10", "--trace", str(trace_path)])
+            == 0
+        )
 
-    replay = verify_files(Path("resources/pomme"), trace_path)
+    replay = verify_files(GOOD_RESOURCES / "pomme", trace_path)
     assert replay.time == 0
     assert replay.stocks == {"four": 10, "euro": 0, "benefice": 10_000}
     with trace_path.open() as trace:
@@ -94,7 +104,7 @@ def test_pomme_short_horizon_only_converts_initial_capital(tmp_path):
 
 
 def test_steak_with_only_one_raw_remaining():
-    config = parser.parse_file(Path("resources/steak"))
+    config = parser.parse_file(GOOD_RESOURCES / "steak")
     config.stocks["steak_cru"] = 1
     sim = run_verified(config, 100)
     assert sim.stocks["steak_cuit"] == 1
@@ -104,14 +114,14 @@ def test_steak_with_only_one_raw_remaining():
 
 @pytest.mark.parametrize("limit,cooked", [(9, 0), (10, 0), (19, 0), (20, 2), (29, 2)])
 def test_steak_with_insufficient_time(limit, cooked):
-    config = parser.parse_file(Path("resources/steak"))
+    config = parser.parse_file(GOOD_RESOURCES / "steak")
     sim = run_verified(config, limit)
     assert sim.stocks.get("steak_cuit", 0) == cooked
 
 
 @pytest.mark.parametrize("quantity", range(1, 10))
 def test_steak_finishes_all_available_resources(quantity):
-    config = parser.parse_file(Path("resources/steak"))
+    config = parser.parse_file(GOOD_RESOURCES / "steak")
     config.stocks["steak_cru"] = quantity
     sim = run_verified(config, 500)
     assert sim.stocks["steak_cuit"] == quantity
@@ -119,7 +129,7 @@ def test_steak_finishes_all_available_resources(quantity):
 
 
 def test_planning_does_not_depend_on_example_names_or_need_order():
-    original = parser.parse_file(Path("resources/steak"))
+    original = parser.parse_file(GOOD_RESOURCES / "steak")
     names = {
         name: f"r{index}"
         for index, name in enumerate(sorted(original.all_stock_names()))
@@ -144,7 +154,7 @@ def test_planning_does_not_depend_on_example_names_or_need_order():
 
 
 def test_dead_branch_does_not_consume_chain_input():
-    config = parser.parse_file(Path("resources/simple"))
+    config = parser.parse_file(GOOD_RESOURCES / "simple")
     config.processes["aaa_dead_end"] = parser.Process(
         "aaa_dead_end", {"euro": 10}, {"waste": 1}, 1
     )
@@ -162,7 +172,7 @@ def test_dead_branch_does_not_consume_chain_input():
     ],
 )
 def test_open_processes_improve_with_more_time(resource, target, limits):
-    config = parser.parse_file(Path("resources") / resource)
+    config = parser.parse_file(GOOD_RESOURCES / resource)
     results = [run_verified(config, limit).stocks.get(target, 0) for limit in limits]
     assert results[0] < results[1] < results[2]
     if resource == "pomme":
@@ -211,5 +221,5 @@ def test_invalid_or_missing_sections_are_reported_by_cli(tmp_path, capsys, conte
 def test_verifier_rejects_invalid_format_or_unavailable_stocks(tmp_path, capsys, trace):
     trace_path = tmp_path / "invalid.trace"
     trace_path.write_text(trace)
-    assert verifier_cli.main(["resources/steak", str(trace_path)]) == 1
+    assert verifier_cli.main([str(GOOD_RESOURCES / "steak"), str(trace_path)]) == 1
     assert "invalid trace" in capsys.readouterr().out

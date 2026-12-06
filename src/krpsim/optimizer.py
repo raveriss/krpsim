@@ -1,7 +1,6 @@
-"""Strategie de tri des processus avant lancement en simulation.
+"""Planification et ordre de lancement des processus.
 
-Ce module isole la politique d'ordonnancement pour pouvoir faire evoluer
-la priorisation sans diffuser des effets de bord dans le simulateur.
+Ce module prépare les lots de processus que ProcessRunner peut lancer.
 """
 
 # Pour retarder l'evaluation des types et limiter les cycles.

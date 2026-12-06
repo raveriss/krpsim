@@ -1,4 +1,4 @@
-"""Moteur de simulation cycle-par-cycle pour KRPSIM.
+"""Exécution des processus KRPSIM cycle par cycle.
 
 Ce module execute les processus selon la configuration et produit une trace
 deterministe exploitable par la CLI et le verificateur.
@@ -38,15 +38,15 @@ class _RunningProcess:
     remaining: int
 
 
-# Pour encapsuler Simulator autour d'un contrat clairement borne.
-class Simulator:
+# Pour encapsuler ProcessRunner autour d'un contrat clairement borne.
+class ProcessRunner:
     """Execute les processus d'une ``Config`` sur des cycles discrets.
 
     Parameters:
-        config: Configuration validee a simuler.
+        config: Configuration validée des stocks, des processus et des objectifs.
 
     Contrat:
-        La simulation met a jour ``stocks``, ``trace`` et ``time`` de facon
+        Chaque exécution met à jour ``stocks``, ``trace`` et ``time`` de facon
         deterministe pour des entrees identiques.
     """
 
@@ -81,7 +81,7 @@ class Simulator:
         self._running: list[_RunningProcess] = []
         # Pour accumuler une trace canonique reutilisable par le verificateur.
         self.trace: list[tuple[int, str]] = []
-        # Pour repartir d'un etat neutre a chaque nouvelle simulation.
+        # Pour repartir d'un etat neutre à chaque nouvelle exécution.
         self.deadlock = False
         # Distingue un arrêt volontaire de l'optimiseur d'un blocage.
         self.no_improvement = False
@@ -294,7 +294,7 @@ class Simulator:
 
     # Pour isoler step et faciliter son evolution sous tests.
     def step(self) -> bool:
-        """Execute un cycle logique de simulation.
+        """Traite les achèvements et les démarrages du cycle courant.
 
         Parameters:
             Aucun parametre.
@@ -313,7 +313,6 @@ class Simulator:
         self._complete_running()
         # Pour separer clairement demarrages instantanes et differes.
         started, started_nonzero = self._start_processes()
-        # Pour expliciter l'etat de progression de la simulation.
         advance = bool(self._running) or started_nonzero
         # Pour expliciter une decision qui impacte le flux metier.
         if advance:
@@ -324,7 +323,7 @@ class Simulator:
 
     # Pour isoler run et faciliter son evolution sous tests.
     def run(self, max_time: int) -> list[tuple[int, str]]:
-        """Lance la simulation complete jusqu'a convergence ou limite.
+        """Exécute les processus jusqu’à l’arrêt ou au dernier cycle autorisé.
 
         Parameters:
             max_time: Dernier cycle autorise pour demarrage/avancement.
@@ -340,7 +339,7 @@ class Simulator:
             signale ``no_improvement``, sinon ``deadlock`` si des processus
             existent mais ne peuvent pas démarrer.
         """
-        # Pour repartir d'un etat neutre a chaque nouvelle simulation.
+        # Pour repartir d'un etat neutre à chaque nouvelle exécution.
         self.deadlock = False
         self.no_improvement = False
         self.search_limited = False
@@ -368,7 +367,7 @@ class Simulator:
         """Tente une optimisation fermee pour un cas topologique specifique.
 
         Parameters:
-            max_time: Limite temporelle globale de simulation.
+            max_time: Dernier cycle autorisé pour le plan.
 
         Returns:
             ``True`` si la strategie a ete appliquee, sinon ``False``.
@@ -631,51 +630,22 @@ class Simulator:
             L'etat final de ``stocks``, ``trace`` et ``time`` doit rester
             coherent avec une execution sequentielle equivalente.
         """
-        # Pour expliciter l'etat de progression de la simulation.
         time = 0
         # Pour typer explicitement le champ et fiabiliser le contrat de donnees.
         trace: list[tuple[int, str]] = []
         # Pour separer explicitement les etats intermediaires du traitement.
         stocks = self.stocks.copy()
-        # Pour appliquer uniformement la regle a chaque element concerne.
-        for _ in range(loops):
-            # Pour expliciter une decision qui impacte le flux metier.
-            if time + booster.delay > max_time:  # pragma: no cover
-                # Pour arreter la boucle des qu'une borne de securite est
-                # atteinte.
-                break
-            # Pour appliquer uniformement la regle a chaque element concerne.
-            for name, qty in booster.needs.items():
-                # Pour debiter la ressource avant toute production ulterieure.
-                stocks[name] -= qty
-            # Pour memoriser l'execution booster dans le plan optimisé.
-            trace.append((time, booster.name))
-            # Pour synchroniser l'horloge locale avec la duree booster
-            # appliquee.
-            time += booster.delay
-            # Pour appliquer uniformement la regle a chaque element concerne.
-            for name, qty in booster.results.items():
-                # Pour cumuler la production sans supposer un stock preexistant.
-                stocks[name] = stocks.get(name, 0) + qty
-        # Pour appliquer uniformement la regle a chaque element concerne.
-        for _ in range(targets):
-            # Pour expliciter une decision qui impacte le flux metier.
-            if time + target_proc.delay > max_time:  # pragma: no cover
-                # Pour arreter la boucle des qu'une borne de securite est
-                # atteinte.
-                break
-            # Pour appliquer uniformement la regle a chaque element concerne.
-            for name, qty in target_proc.needs.items():
-                # Pour debiter la ressource avant toute production ulterieure.
-                stocks[name] -= qty
-            # Pour memoriser l'execution cible dans le plan optimisé.
-            trace.append((time, target_proc.name))
-            # Pour synchroniser l'horloge locale avec la duree cible appliquee.
-            time += target_proc.delay
-            # Pour appliquer uniformement la regle a chaque element concerne.
-            for name, qty in target_proc.results.items():
-                # Pour cumuler la production sans supposer un stock preexistant.
-                stocks[name] = stocks.get(name, 0) + qty
+        # Les productions du booster sont disponibles pour les démarrages de la cible.
+        for process, count in ((booster, loops), (target_proc, targets)):
+            for _ in range(count):
+                if time + process.delay > max_time:  # pragma: no cover
+                    break
+                for resource, quantity in process.needs.items():
+                    stocks[resource] -= quantity
+                trace.append((time, process.name))
+                time += process.delay
+                for resource, quantity in process.results.items():
+                    stocks[resource] = stocks.get(resource, 0) + quantity
         # Pour publier la trace planifiee comme resultat officiel.
         self.trace = trace
         # Pour exposer l'etat final coherent avec la trace retenue.
